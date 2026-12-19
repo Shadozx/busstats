@@ -1,0 +1,8 @@
+[project]
+name = "busstats"
+version = "0.1.0"
+description = "Bus station tablo monitor, statistics collector, and Telegram forecast bot for bus.com.ua"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
