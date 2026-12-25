@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -232,8 +232,8 @@ def test_seat_tracking_and_analytics(tmp_path: Path) -> None:
     assert matrix.grid["10:00"][4].avg_sold == 17.0
     assert matrix.grid["12:00"][4].avg_sold == 10.0
 
-    # History (last 20 days)
-    hist = analytics.get_history("ЛУЦЬК", days=20)
+    # History (covers all 3 Fridays even when tests run on future dates)
+    hist = analytics.get_history("ЛУЦЬК", days=60)
     assert len(hist.rows) == 5
 
 

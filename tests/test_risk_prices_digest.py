@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -58,38 +58,46 @@ def test_sellout_risk_price_changes_and_digest(tmp_path: Path) -> None:
     tz = ZoneInfo("Europe/Kyiv")
     analytics = AnalyticsService(db, "460280", "ЛЬВІВ 2", tz=tz, lookback_days=90)
 
-    # Historical Friday 2026-12-11: 17:00 sold 25 tickets (30 -> 5), price 319
+    # Use most recent Friday so price_changes stay within build_digest()'s 7-day window
+    today = date.today()
+    cur_fri = today - timedelta(days=(today.weekday() - 4) % 7)
+    prev_fri = cur_fri - timedelta(days=7)
+    pf = prev_fri.isoformat()
+    cf = cur_fri.isoformat()
+    pf_short = prev_fri.strftime("%d.%m.%y")
+
+    # Historical Friday: 17:00 sold 25 tickets (30 -> 5), price 319
     db.save_board_with_events(
-        ParsedBoard("460280", "d0", "2026-12-11 08:00", [
-            _mk("2026-12-11", "17:00", "2735", bus_model="МЕРСЕДЕС", price=319.0, free_seats=30),
-            _mk("2026-12-11", "18:00", "2742", bus_model="ЕТАЛОН", price=319.0, free_seats=30),
+        ParsedBoard("460280", "d0", f"{pf} 08:00", [
+            _mk(pf, "17:00", "2735", bus_model="МЕРСЕДЕС", price=319.0, free_seats=30),
+            _mk(pf, "18:00", "2742", bus_model="ЕТАЛОН", price=319.0, free_seats=30),
         ]),
-        captured_at="2026-12-11T08:00:00+02:00",
+        captured_at=f"{pf}T08:00:00+02:00",
     )
     db.save_board_with_events(
-        ParsedBoard("460280", "d0", "2026-12-11 16:50", [
-            _mk("2026-12-11", "17:00", "2735", bus_model="МЕРСЕДЕС", price=319.0, free_seats=5),
-            _mk("2026-12-11", "18:00", "2742", bus_model="ЕТАЛОН", price=319.0, free_seats=25),
+        ParsedBoard("460280", "d0", f"{pf} 16:50", [
+            _mk(pf, "17:00", "2735", bus_model="МЕРСЕДЕС", price=319.0, free_seats=5),
+            _mk(pf, "18:00", "2742", bus_model="ЕТАЛОН", price=319.0, free_seats=25),
         ]),
-        captured_at="2026-12-11T16:50:00+02:00",
+        captured_at=f"{pf}T16:50:00+02:00",
     )
     db.save_board_with_events(
-        ParsedBoard("460280", "d-1", "2026-12-11 18:20", [
-            _mk("2026-12-11", "17:00", "2735", bus_model="МЕРСЕДЕС", price=319.0, status_code="departed", status_raw="Отбыл 17:00 11.12.26", free_seats=None, actual_dep_time="17:00"),
-            _mk("2026-12-11", "18:00", "2742", bus_model="ЕТАЛОН", price=319.0, status_code="departed", status_raw="Отбыл 18:00 11.12.26", free_seats=None, actual_dep_time="18:00"),
+        ParsedBoard("460280", "d-1", f"{pf} 18:20", [
+            _mk(pf, "17:00", "2735", bus_model="МЕРСЕДЕС", price=319.0, status_code="departed", status_raw=f"Отбыл 17:00 {pf_short}", free_seats=None, actual_dep_time="17:00"),
+            _mk(pf, "18:00", "2742", bus_model="ЕТАЛОН", price=319.0, status_code="departed", status_raw=f"Отбыл 18:00 {pf_short}", free_seats=None, actual_dep_time="18:00"),
         ]),
-        captured_at="2026-12-11T18:20:00+02:00",
+        captured_at=f"{pf}T18:20:00+02:00",
     )
 
-    # Next Friday 2026-12-18: carrier raises ONLY 17:00 price 319 -> 340, leaves 18:00 at 319!
+    # Next Friday: carrier raises ONLY 17:00 price 319 -> 340, leaves 18:00 at 319!
     # Also 17:00 currently has 12 free seats (sold 3 so far -> expected +22 more -> high sellout risk!)
     # While 18:00 has 28 free seats (expected +5 more -> low sellout risk!)
     _, _, price_events = db.save_board_with_events(
-        ParsedBoard("460280", "d0", "2026-12-18 15:00", [
-            _mk("2026-12-18", "17:00", "2735", bus_model="МЕРСЕДЕС", price=340.0, free_seats=15),
-            _mk("2026-12-18", "18:00", "2742", bus_model="ЕТАЛОН", price=319.0, free_seats=28),
+        ParsedBoard("460280", "d0", f"{cf} 15:00", [
+            _mk(cf, "17:00", "2735", bus_model="МЕРСЕДЕС", price=340.0, free_seats=15),
+            _mk(cf, "18:00", "2742", bus_model="ЕТАЛОН", price=319.0, free_seats=28),
         ]),
-        captured_at="2026-12-18T15:00:00+02:00",
+        captured_at=f"{cf}T15:00:00+02:00",
     )
     assert len(price_events) == 1
     assert price_events[0]["route_id"] == "2735"
@@ -101,11 +109,11 @@ def test_sellout_risk_price_changes_and_digest(tmp_path: Path) -> None:
 
     # Re-saving same price must NOT duplicate price_change
     _, _, price_events2 = db.save_board_with_events(
-        ParsedBoard("460280", "d0", "2026-12-18 15:30", [
-            _mk("2026-12-18", "17:00", "2735", bus_model="МЕРСЕДЕС", price=340.0, free_seats=12),
-            _mk("2026-12-18", "18:00", "2742", bus_model="ЕТАЛОН", price=319.0, free_seats=28),
+        ParsedBoard("460280", "d0", f"{cf} 15:30", [
+            _mk(cf, "17:00", "2735", bus_model="МЕРСЕДЕС", price=340.0, free_seats=12),
+            _mk(cf, "18:00", "2742", bus_model="ЕТАЛОН", price=319.0, free_seats=28),
         ]),
-        captured_at="2026-12-18T15:30:00+02:00",
+        captured_at=f"{cf}T15:30:00+02:00",
     )
     assert price_events2 == []
 
@@ -128,17 +136,17 @@ def test_sellout_risk_price_changes_and_digest(tmp_path: Path) -> None:
     assert "319.00" in prices_html and "340.00" in prices_html
 
     # Check digest settings + due query + report formatting
-    db.toggle_favorite(77, "ЛУЦЬК", "2026-12-18T15:00:00+02:00")
+    db.toggle_favorite(77, "ЛУЦЬК", f"{cf}T15:00:00+02:00")
     assert db.get_users_favoriting("ЛУЦЬК") == [77]
     db.set_user_digest(
-        user_id=77, enabled=True, hour=7, minute=30, for_tomorrow=False, updated_at="2026-12-18T15:00:00+02:00"
+        user_id=77, enabled=True, hour=7, minute=30, for_tomorrow=False, updated_at=f"{cf}T15:00:00+02:00"
     )
-    assert len(db.get_due_digests(7, 35, "2026-12-18")) == 1
-    assert len(db.get_due_digests(7, 25, "2026-12-18")) == 0
-    db.mark_digest_sent(77, "2026-12-18")
-    assert len(db.get_due_digests(8, 0, "2026-12-18")) == 0
+    assert len(db.get_due_digests(7, 35, cf)) == 1
+    assert len(db.get_due_digests(7, 25, cf)) == 0
+    db.mark_digest_sent(77, cf)
+    assert len(db.get_due_digests(8, 0, cf)) == 0
 
-    digest = analytics.build_digest(["ЛУЦЬК"], target_date=date(2026, 12, 18))
+    digest = analytics.build_digest(["ЛУЦЬК"], target_date=cur_fri)
     digest_html = format_digest(digest)
     assert "МЕРСЕДЕС" in digest_html
     assert "Зміна ціни" in digest_html

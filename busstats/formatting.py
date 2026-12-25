@@ -311,8 +311,37 @@ def format_day_forecast(report: DayForecastReport) -> str:
         if slot.bus_models:
             meta_bits.append("/".join(slot.bus_models[:2]))
         meta_str = f" ({html.escape(' · '.join(meta_bits))})" if meta_bits else ""
-        parts = [f"{st_prefix}<b>{slot.dep_time}</b>{meta_str}"]
 
+        # Line 1: icon + time + station/meta + live status right up front
+        live_suffix = ""
+        if slot.live_status_code == "cancelled":
+            icon = "❌"
+            live_suffix = " — <b>скасовано</b>"
+        elif slot.live_status_code == "departed":
+            icon = "✅"
+            rem = f" (лишалось {slot.live_free_seats} віл.)" if slot.live_free_seats is not None else ""
+            live_suffix = f" — <b>виїхав</b>{rem}"
+        elif slot.live_status_code is not None and slot.live_free_seats is not None:
+            sold_now = f" (купили {slot.live_sold_seats})" if slot.live_sold_seats is not None else ""
+            if slot.live_free_seats == 0:
+                icon = "🔴"
+                live_suffix = f" — <b>місць немає</b>{sold_now}"
+            else:
+                icon = "🟢"
+                live_suffix = f" — <b>зараз: {slot.live_free_seats} віл.</b>{sold_now}"
+        elif slot.live_status_code is not None:
+            icon = "🟡"
+            uk_st = localize_status_uk(slot.live_status_code, slot.live_status_raw or "")
+            live_suffix = f" — <b>{html.escape(uk_st)}</b>"
+        else:
+            icon = "⚪"
+
+        top_line = f"{icon} <b>{slot.dep_time}</b> {st_prefix}{meta_str.lstrip()}{live_suffix}"
+        # Clean extra space if neither station prefix nor meta exists
+        top_line = top_line.replace("  ", " ").replace(" —", " —")
+
+        # Line 2: clearly labeled historical stats ("зазвичай:")
+        hist_parts: list[str] = []
         if slot.avg_sold is not None:
             details: list[str] = []
             if slot.sales_samples >= 2 and slot.min_sold is not None and slot.max_sold is not None:
@@ -320,39 +349,34 @@ def format_day_forecast(report: DayForecastReport) -> str:
             if slot.fill_rate_pct is not None:
                 details.append(f"{slot.fill_rate_pct:.0f}%")
             detail_str = f" ({', '.join(details)})" if details else ""
-            rem_part = f", вільних ~{_fmt_num(slot.avg_remaining)}" if slot.avg_remaining is not None else ""
-            parts.append(
+            rem_part = (
+                f", лишалось ~{_fmt_num(slot.avg_remaining)}"
+                if slot.avg_remaining is not None
+                else ""
+            )
+            hist_parts.append(
                 f"купили ~<b>{_fmt_num(slot.avg_sold)}</b>{detail_str}{rem_part} (n={slot.sales_samples})"
             )
         else:
-            parts.append("продажі: <i>ще немає історії</i>")
+            hist_parts.append("ще немає історії")
 
         if slot.cancel_rate_pct is not None:
             if slot.cancelled_count > 0:
-                parts.append(f"скасувань {slot.cancel_rate_pct:.0f}% ({slot.cancelled_count}/{slot.departed_count + slot.cancelled_count})")
+                hist_parts.append(
+                    f"скас. {slot.cancel_rate_pct:.0f}% ({slot.cancelled_count}/{slot.departed_count + slot.cancelled_count})"
+                )
             else:
-                parts.append(f"скасувань 0% (0/{slot.departed_count})")
+                hist_parts.append(f"скас. 0% (0/{slot.departed_count})")
 
         if slot.avg_delay_min is not None and slot.avg_delay_min >= 4:
-            parts.append(f"запізн. ~+{slot.avg_delay_min:.0f} хв")
+            hist_parts.append(f"запізн. ~+{slot.avg_delay_min:.0f} хв")
 
-        line = "• " + " · ".join(parts)
+        hist_line = f"   📊 <i>зазвичай:</i> {' · '.join(hist_parts)}"
+        lines.append(f"{top_line}\n{hist_line}")
+        lines.append("")
 
-        if slot.live_status_code is not None:
-            if slot.live_status_code == "cancelled":
-                live_str = "❌ на табло: скасовано"
-            elif slot.live_status_code == "departed":
-                rem = f" (залишалось {slot.live_free_seats} віл.)" if slot.live_free_seats is not None else ""
-                live_str = f"✅ вже виїхав{rem}"
-            elif slot.live_free_seats is not None:
-                sold_now = f", купили {slot.live_sold_seats}" if slot.live_sold_seats is not None else ""
-                live_str = f"🟢 зараз на табло: <b>{slot.live_free_seats}</b> віл.{sold_now}"
-            else:
-                uk_st = localize_status_uk(slot.live_status_code, slot.live_status_raw or "")
-                live_str = f"на табло: {html.escape(uk_st)}"
-            line += f"\n   ↳ {live_str}"
-
-        lines.append(line)
+    if lines and lines[-1] == "":
+        lines.pop()
 
     if report.suspended_times_count:
         lines.append("")
